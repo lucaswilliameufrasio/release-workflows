@@ -1,0 +1,84 @@
+name: Node Tag Release
+
+# Reusable: fecha o ciclo do prepare-release. Ao entrar um push em main,
+# resolve a versão do package.json e, se a tag vX.Y.Z ainda não existe, cria e
+# empurra a tag anotada — depois publica o release chamando node-release.yml.
+#
+# Por que não deixar o push da tag disparar o release.yml: um push feito com
+# GITHUB_TOKEN não gera outro workflow rodando, então a tag seria criada e o
+# release nunca aconteceria. Aqui a chamada é direta.
+#
+# Um push em main cuja tag já existe não publica nada (no-op), então merges
+# comuns não geram release por acidente.
+on:
+  workflow_call:
+    inputs:
+      tool:
+        description: 'Nome da ferramenta (aparece no release)'
+        required: true
+        type: string
+      binary:
+        description: 'Caminho do binário gerado pelo build'
+        required: true
+        type: string
+      node:
+        required: false
+        type: string
+        default: '26.14.0'
+      changelog:
+        required: false
+        type: string
+        default: 'CHANGELOG.md'
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      publish: ${{ steps.resolve.outputs.publish }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve the version and create the tag when missing
+        id: resolve
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "tag $TAG já existe neste commit; nada a publicar"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "$TAG"
+          git push origin "$TAG"
+          echo "tag $TAG criada em $(git rev-parse --short HEAD)"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
+    uses: lucaswilliameufrasio/release-workflows/.github/workflows/node-release.yml@v1
+    with:
+      tool: ${{ inputs.tool }}
+      binary: ${{ inputs.binary }}
+      tag: ${{ needs.prepare.outputs.tag }}
+      node: ${{ inputs.node }}
+      changelog: ${{ inputs.changelog }}

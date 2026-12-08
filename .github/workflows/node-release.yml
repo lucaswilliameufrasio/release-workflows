@@ -1,7 +1,10 @@
 name: Node Release
 
-# Reusable: dispara na tag v*, compila o binário do scriptc e publica o GitHub
-# Release com o artefato. Equivalente ao cargo-dist para os tools em Node.
+# Reusable: compila o binário do scriptc e publica o GitHub Release com o
+# artefato. Equivalente ao cargo-dist para os tools em Node.
+#
+# `tag` é opcional: quando quem chama já resolveu a tag (node-tag-release.yml),
+# passa o valor; chamado direto de um push de tag, usa github.ref_name.
 on:
   workflow_call:
     inputs:
@@ -13,6 +16,11 @@ on:
         description: 'Caminho do binário gerado pelo build'
         required: true
         type: string
+      tag:
+        description: 'Tag a publicar; padrão é a ref que disparou o workflow'
+        required: false
+        type: string
+        default: ''
       node:
         required: false
         type: string
@@ -31,6 +39,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
 
       - name: Set up Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -49,9 +59,10 @@ jobs:
           TOOL: ${{ inputs.tool }}
           BINARY: ${{ inputs.binary }}
           CHANGELOG: ${{ inputs.changelog }}
+          TAG: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
         run: |
           cp "$BINARY" "$TOOL-linux-x86_64"
-          gh release create "$GITHUB_REF_NAME" "$TOOL-linux-x86_64" \
-            --title "$TOOL ${GITHUB_REF_NAME#v}" \
+          gh release create "$TAG" "$TOOL-linux-x86_64" \
+            --title "$TOOL ${TAG#v}" \
             --notes-file "$CHANGELOG" \
             --verify-tag
