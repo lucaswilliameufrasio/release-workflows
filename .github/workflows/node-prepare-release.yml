@@ -1,0 +1,86 @@
+name: Node Prepare Release
+
+# Reusable: valida semver, gera changelog com git-cliff, sobe a versão no
+# package.json (e no version.ts gerado) e abre a PR de release.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Versão (ex.: 0.3.0 ou v0.3.0)'
+        required: true
+        type: string
+      node:
+        description: 'Versão do Node'
+        required: false
+        type: string
+        default: '26.14.0'
+      changelog:
+        description: 'Arquivo de changelog'
+        required: false
+        type: string
+        default: 'CHANGELOG.md'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Validate version format
+        id: version-check
+        env:
+          RAW: ${{ inputs.version }}
+        run: |
+          CLEAN="${RAW#v}"
+          if [[ ! "$CLEAN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "error: version must be semver (e.g., 0.3.0 or v0.3.0)"
+            exit 1
+          fi
+          echo "version=$CLEAN" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install git-cliff
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: git-cliff@2.13.1
+
+      - name: Generate changelog for release
+        env:
+          V: ${{ steps.version-check.outputs.version }}
+          CHANGELOG: ${{ inputs.changelog }}
+        run: git cliff -u --tag "v$V" --prepend "$CHANGELOG"
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ inputs.node }}
+
+      - name: Bump package.json and the generated version
+        env:
+          V: ${{ steps.version-check.outputs.version }}
+        run: |
+          npm version "$V" --no-git-tag-version --allow-same-version
+          node scripts/version.mjs
+
+      - name: Create release PR via gh CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.version-check.outputs.version }}
+          BRANCH: release/v${{ steps.version-check.outputs.version }}-rc.${{ github.run_attempt }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add -A
+          git commit -m "chore(release): $V"
+          git push -u origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" \
+            --title "chore(release): v$V" \
+            --body "Changelog e versão $V gerados pelo prepare-release. Faça o merge e a tag v$V para o release."
