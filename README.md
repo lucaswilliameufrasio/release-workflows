@@ -170,9 +170,16 @@ jobs:
       context: .
       target: api                       # estágio do multi-stage
       platforms: linux/amd64            # arm64 pede QEMU
+      # extra_checkouts: |                # clone irmão antes da build
+      #   lucaswilliameufrasio/sqlite-replication ../sqlite-replication
       # build_contexts: |                # compose com checkout irmão
       #   sqlite-replication=../sqlite-replication
 ```
+
+`build_contexts` sozinho só funciona quando o caminho já existe no runner; use
+`extra_checkouts` para trazer o repositório irmão. O clone usa o token do
+workflow, que alcança repositório público do mesmo dono; irmão privado precisa
+do secret `checkout_token`.
 
 | Input | Para quê |
 |---|---|
@@ -180,6 +187,7 @@ jobs:
 | `dockerfile`, `context` | caminho do Dockerfile e contexto da build |
 | `target` | estágio do multi-stage (senão vale o último) |
 | `build_contexts` | contextos extras `nome=caminho`, um por linha |
+| `extra_checkouts` | clona repositórios irmãos antes da build: `owner/repo[@ref] caminho` |
 | `build_args` | um `CHAVE=valor` por linha |
 | `platforms` | `linux/amd64` por padrão; `arm64` liga o QEMU |
 | `create_release` | cria o GitHub Release com o changelog (`true`) |

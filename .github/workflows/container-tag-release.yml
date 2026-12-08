@@ -28,6 +28,11 @@ on:
         required: false
         type: string
         default: ''
+      extra_checkouts:
+        description: 'Checkouts extras antes da build, um por linha: "owner/repo[@ref] caminho"'
+        required: false
+        type: string
+        default: ''
       target:
         description: 'Estágio do Dockerfile multi-stage, quando houver'
         required: false
@@ -58,6 +63,9 @@ on:
         required: false
       registry_password:
         description: 'Senha/token do registry; padrão é o token do GitHub (GHCR)'
+        required: false
+      checkout_token:
+        description: 'Token para clonar os checkouts extras; padrão é o token do workflow (só alcança repo público)'
         required: false
 
 permissions:
@@ -135,6 +143,33 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.resolve.outputs.tag }}
+
+      - name: Clone the extra checkouts
+        if: inputs.extra_checkouts != ''
+        env:
+          EXTRAS: ${{ inputs.extra_checkouts }}
+          TOKEN: ${{ secrets.checkout_token || github.token }}
+        run: |
+          set -euo pipefail
+          git config --global \
+            url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
+          while IFS= read -r line; do
+            line="$(echo "$line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+            [ -z "$line" ] && continue
+            repo="${line%% *}"
+            dest="${line#* }"
+            ref=""
+            if [[ "$repo" == *"@"* ]]; then
+              ref="${repo#*@}"
+              repo="${repo%@*}"
+            fi
+            if [ "$dest" = "$line" ] || [ -z "$dest" ]; then
+              echo "::error::linha inválida em extra_checkouts: $line (use \"owner/repo[@ref] caminho\")"
+              exit 1
+            fi
+            git clone --depth 1 ${ref:+--branch "$ref"} \
+              "https://github.com/${repo}.git" "$dest"
+          done <<< "$EXTRAS"
 
       - name: Set up QEMU
         if: contains(inputs.platforms, 'arm64')
