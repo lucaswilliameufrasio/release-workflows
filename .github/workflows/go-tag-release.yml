@@ -1,0 +1,180 @@
+name: Go Tag Release
+
+# Reusable: a outra metade do prepare-release para tools em Go. Em push de main
+# lê o arquivo VERSION, cria a tag vX.Y.Z quando ela ainda não existe e publica
+# os binários; em push de tag publica aquela tag.
+#
+# Compila nativamente para cada destino (o Go faz cross-compile sem CGO), então
+# não há runner especial nem emulação.
+on:
+  workflow_call:
+    inputs:
+      tool:
+        description: 'Nome da ferramenta; vira o nome dos binários'
+        required: true
+        type: string
+      package:
+        description: 'Pacote compilado (ex.: ./cmd/tool); aceita vários separados por espaço'
+        required: false
+        type: string
+        default: '.'
+      go:
+        required: false
+        type: string
+        default: 'stable'
+      ldflags:
+        description: 'Flags de link (ex.: -s -w)'
+        required: false
+        type: string
+        default: '-s -w'
+      changelog:
+        required: false
+        type: string
+        default: 'CHANGELOG.md'
+
+permissions:
+  contents: write
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve the version and create the tag when missing
+        id: version
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+            VERSION="${TAG#v}"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ ! -f VERSION ]]; then
+            echo "::error::VERSION file not found; run the prepare-release workflow first"
+            exit 1
+          fi
+          VERSION=$(tr -d '[:space:]' < VERSION)
+          TAG="v$VERSION"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "tag $TAG já existe; nada a publicar"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "$TAG"
+          git push origin "$TAG"
+          echo "tag $TAG criada em $(git rev-parse --short HEAD)"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            ext: ''
+          - goos: linux
+            goarch: arm64
+            ext: ''
+          - goos: darwin
+            goarch: arm64
+            ext: ''
+          - goos: darwin
+            goarch: amd64
+            ext: ''
+          - goos: windows
+            goarch: amd64
+            ext: '.exe'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ inputs.go }}
+          cache: true
+
+      - name: Build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+          TOOL: ${{ inputs.tool }}
+          PACKAGES: ${{ inputs.package }}
+          LDFLAGS: ${{ inputs.ldflags }}
+          EXT: ${{ matrix.ext }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for pkg in $PACKAGES; do
+            if [ "$pkg" = "." ]; then
+              name="$TOOL"
+            else
+              name=$(basename "$pkg")
+            fi
+            go build -trimpath -ldflags "$LDFLAGS" \
+              -o "dist/${name}-${GOOS}-${GOARCH}${EXT}" "$pkg"
+          done
+          ls -l dist
+
+      - name: Upload the artifact for the release job
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ${{ inputs.tool }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [resolve, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+
+      - name: Download every binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOOL: ${{ inputs.tool }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          CHANGELOG: ${{ inputs.changelog }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --title "$TOOL $VERSION" \
+            --notes-file "$CHANGELOG" \
+            --verify-tag

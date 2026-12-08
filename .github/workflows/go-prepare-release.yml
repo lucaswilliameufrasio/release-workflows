@@ -1,0 +1,97 @@
+name: Go Prepare Release
+
+# Reusable: fecha a versão de um tool em Go. Valida o semver, gera o changelog
+# com git-cliff, grava a versão no arquivo VERSION e abre a PR.
+#
+# A versão mora num arquivo VERSION (uma linha, sem "v") porque um módulo Go
+# não carrega versão própria: a identidade de release vem da tag.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Versão (ex.: 0.3.0 ou v0.3.0)'
+        required: true
+        type: string
+      go:
+        description: 'Versão do Go instalada para validar o módulo'
+        required: false
+        type: string
+        default: 'stable'
+      changelog:
+        description: 'Arquivo de changelog'
+        required: false
+        type: string
+        default: 'CHANGELOG.md'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Validate version format
+        id: version-check
+        env:
+          RAW: ${{ inputs.version }}
+        run: |
+          CLEAN="${RAW#v}"
+          if [[ ! "$CLEAN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "error: version must be semver (e.g., 0.3.0 or v0.3.0)"
+            exit 1
+          fi
+          echo "version=$CLEAN" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ inputs.go }}
+          cache: false
+
+      - name: Verify the module still builds
+        run: go build ./...
+
+      - name: Install git-cliff
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: git-cliff@2.13.1
+
+      - name: Generate changelog for release
+        env:
+          V: ${{ steps.version-check.outputs.version }}
+          CHANGELOG: ${{ inputs.changelog }}
+        run: |
+          if [ ! -f "$CHANGELOG" ]; then
+            printf '# Changelog\n\nAll notable changes to this project will be documented in this file.\n\n' > "$CHANGELOG"
+          fi
+          git cliff -u --tag "v$V" --prepend "$CHANGELOG"
+
+      - name: Write VERSION
+        env:
+          V: ${{ steps.version-check.outputs.version }}
+        run: printf '%s\n' "$V" > VERSION
+
+      - name: Create release PR via gh CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.version-check.outputs.version }}
+          BRANCH: release/v${{ steps.version-check.outputs.version }}-rc.${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add -A
+          git diff --cached --quiet && { echo "nothing to commit"; exit 0; }
+          git commit -m "chore(release): $V"
+          git push -u origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" \
+            --title "chore(release): v$V" \
+            --body "Changelog e VERSION $V gerados pelo prepare-release. Merge para criar a tag v$V e publicar."

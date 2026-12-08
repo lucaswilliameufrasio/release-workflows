@@ -86,10 +86,72 @@ nada mais. A tag e o release saem do merge.
 
 ## Rust
 
-Os repos em Rust com cargo-dist (`cururu`, `acari`, …) continuam com o
-`release.yml` gerado e o `prepare-release` próprio: o dist publica artefatos de
-várias plataformas, o que este kit Node não cobre. O `prepare-release` deles
-pode migrar para um `rust-prepare-release.yml` quando valer a pena.
+Dois caminhos, escolha um por repo:
+
+- **cargo-dist** (`cururu`, `acari`, …): continua com o `release.yml` gerado e o
+  `prepare-release` próprio. O dist publica artefatos de várias plataformas e
+  cuidar disso aqui seria reimplementar o dist.
+- **kit simples**: `rust-prepare-release.yml` + `rust-tag-release.yml`. Publica
+  `x86_64-unknown-linux-gnu` e `aarch64-unknown-linux-gnu` compilados em runners
+  nativos, em `.tar.gz` com `SHA256SUMS`.
+
+```yaml
+# .github/workflows/release.yml
+name: Release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    uses: lucaswilliameufrasio/release-workflows/.github/workflows/rust-tag-release.yml@v1
+    with:
+      tool: arandu
+```
+
+## Go
+
+`go-prepare-release.yml` + `go-tag-release.yml`. Um módulo Go não carrega versão
+própria, então a versão mora num arquivo **`VERSION`** (uma linha, sem `"v"`)
+que o prepare-release escreve; a tag continua sendo a identidade do release.
+
+Compila nativo para cada destino — sem CGO, sem emulação:
+
+| GOOS | GOARCH |
+|---|---|
+| linux | amd64, arm64 |
+| darwin | arm64, amd64 |
+| windows | amd64 (`.exe`) |
+
+```yaml
+# .github/workflows/release.yml
+name: Release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    uses: lucaswilliameufrasio/release-workflows/.github/workflows/go-tag-release.yml@v1
+    with:
+      tool: go-nats-backup
+      package: ./cmd/backup-server ./cmd/backup-once ./cmd/restore-once ./cmd/restore-tui
+```
+
+`package` aceita vários pacotes separados por espaço; cada um vira
+`<nome-do-pacote>-<goos>-<goarch>` no release (`package: .` usa o `tool`).
+
+## Pré-requisitos comuns
+
+- `cliff.toml` (copie de qualquer repo do parque) e `CHANGELOG.md` — o
+  prepare-release cria o cabeçalho se o arquivo não existir;
+- o push em `main` só publica quando a versão ainda não tem tag, então merge
+  comum não gera release;
+- em repo público o Actions é gratuito; nada aqui depende de runner pago.
 
 ## Auditoria
 
