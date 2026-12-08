@@ -145,6 +145,56 @@ jobs:
 `package` aceita vários pacotes separados por espaço; cada um vira
 `<nome-do-pacote>-<goos>-<goarch>` no release (`package: .` usa o `tool`).
 
+## Container (serviço)
+
+Serviço não publica binário: publica imagem. `container-prepare-release.yml` +
+`container-tag-release.yml` seguem a mesma regra de tag no merge, e o repo
+declara o que o kit não tem como adivinhar.
+
+```yaml
+# .github/workflows/release.yml
+name: Release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: write
+  packages: write
+jobs:
+  release:
+    uses: lucaswilliameufrasio/release-workflows/.github/workflows/container-tag-release.yml@v1
+    with:
+      image: ghcr.io/lucaswilliameufrasio/valkey-mcp
+      dockerfile: Dockerfile
+      context: .
+      target: api                       # estágio do multi-stage
+      platforms: linux/amd64            # arm64 pede QEMU
+      # build_contexts: |                # compose com checkout irmão
+      #   sqlite-replication=../sqlite-replication
+```
+
+| Input | Para quê |
+|---|---|
+| `image` | imagem sem tag; padrão `ghcr.io/<repo>` |
+| `dockerfile`, `context` | caminho do Dockerfile e contexto da build |
+| `target` | estágio do multi-stage (senão vale o último) |
+| `build_contexts` | contextos extras `nome=caminho`, um por linha |
+| `build_args` | um `CHAVE=valor` por linha |
+| `platforms` | `linux/amd64` por padrão; `arm64` liga o QEMU |
+| `create_release` | cria o GitHub Release com o changelog (`true`) |
+
+`GHCR` autentica com o token do workflow. Outro registry passa
+`secrets: registry_username` / `registry_password`. A imagem sai com três tags:
+`:<versao>`, `:<maior.menor>` e `:latest`.
+
+O `prepare-release` aceita `bump_command` para subir a versão no manifesto do
+repo (Cargo.toml, composer.json, package.json), já que só o `VERSION` é
+universal.
+
+Pacote novo no GHCR nasce **privado**: abra *Package settings* e mude para
+público uma vez, senão o `docker pull` sem login falha.
+
 ## Pré-requisitos comuns
 
 - `cliff.toml` (copie de qualquer repo do parque) e `CHANGELOG.md` — o
