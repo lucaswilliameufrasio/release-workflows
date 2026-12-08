@@ -85,6 +85,16 @@ jobs:
           open(manifest, "w").write(bumped)
           PY
 
+      - name: Check that Actions may open pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          allowed=$(gh api "repos/$GITHUB_REPOSITORY/actions/permissions/workflow" --jq '.can_approve_pull_request_reviews' 2>/dev/null || echo unknown)
+          if [ "$allowed" != "true" ]; then
+            echo "::error::O repositório não permite que o GitHub Actions abra PR (can_approve_pull_request_reviews=$allowed). Habilite em Settings > Actions > General > Workflow permissions: 'Allow GitHub Actions to create and approve pull requests' (default_workflow_permissions pode ficar em read)."
+            exit 1
+          fi
+
       - name: Create release PR via gh CLI
         env:
           GH_TOKEN: ${{ github.token }}

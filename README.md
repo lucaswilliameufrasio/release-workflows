@@ -210,6 +210,11 @@ público uma vez, senão o `docker pull` sem login falha.
 - o push em `main` só publica quando a versão ainda não tem tag, então merge
   comum não gera release;
 - em repo público o Actions é gratuito; nada aqui depende de runner pago.
+- **Settings → Actions → General → Workflow permissions**: marque “Allow GitHub
+  Actions to create and approve pull requests”. Sem isso o `gh pr create` do
+  prepare-release falha com *GitHub Actions is not permitted to create or
+  approve pull requests*; `default_workflow_permissions` pode ficar em `read`.
+  Os prepare-release conferem isso antes e param com a instrução.
 
 ## Auditoria
 
