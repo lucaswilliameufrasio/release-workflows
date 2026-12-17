@@ -203,6 +203,14 @@ universal.
 Pacote novo no GHCR nasce **privado**: abra *Package settings* e mude para
 público uma vez, senão o `docker pull` sem login falha.
 
+`platforms: linux/amd64,linux/arm64` compila a imagem arm64 sob QEMU no runner
+amd64. Em serviço Go com muitas dependências isso levou ~24 min no canário
+(`expo-ota-backend`, 17/12/2026) — e em repositório privado os minutos são
+cobrados. Se o arm64 não for necessário agora, declare só `linux/amd64`; se for,
+o caminho rápido é compilar o binário cruzado no runner amd64 (`go build`
+`GOARCH=arm64` ou `cargo-zigbuild`) e copiá-lo num `Dockerfile.runtime` sem
+`RUN`, como o `Dockerfile.runtime` do `igarape`.
+
 ## Pré-requisitos comuns
 
 - `cliff.toml` (copie de qualquer repo do parque) e `CHANGELOG.md` — o
