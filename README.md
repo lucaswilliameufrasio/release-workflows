@@ -237,6 +237,18 @@ continua o mesmo (`container-prepare-release.yml`).
 Pacote novo no GHCR nasce **privado**: abra *Package settings* e mude para
 público uma vez, senão o `docker pull` sem login falha.
 
+### Pacote que já existe no GHCR
+
+Um pacote criado à mão (PAT) não dá `write` ao `GITHUB_TOKEN` do repositório, e o
+push falha com `denied: permission_denied: read_package`. Não há API para a lista
+**Manage Actions access** (é só na UI): em cada pacote existente, Package
+settings → Manage Actions access → Add Repository (o repo do workflow) → Write.
+Pacote criado pelo próprio `GITHUB_TOKEN` já nasce com esse acesso.
+
+Se um build falhar depois de a tag existir, um push em `main` vira no-op; para
+republicar aquela tag, o chamador pode declarar `workflow_dispatch:` no
+`release.yml` e despachar com `--ref vX.Y.Z` (a ref tipo tag publica direto).
+
 `platforms: linux/amd64,linux/arm64` compila a imagem arm64 sob QEMU no runner
 amd64. Em serviço Go com muitas dependências isso levou ~24 min no canário
 (`expo-ota-backend`, 17/12/2026) — e em repositório privado os minutos são
