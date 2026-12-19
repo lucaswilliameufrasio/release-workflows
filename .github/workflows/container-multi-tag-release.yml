@@ -1,0 +1,215 @@
+name: Container Multi Tag Release
+
+# Reusable: a mesma regra do container-tag-release para um serviço com mais de
+# uma imagem publicada pelo mesmo release (api, worker, migrate, web). Em push
+# de main lê VERSION e cria a tag vX.Y.Z quando falta; em push de tag usa
+# aquela tag. Cada imagem sai com :<version>, :<major.minor> e :latest, tudo
+# no mesmo commit, e um único GitHub Release lista todas.
+#
+# O chamador declara as imagens num JSON de matriz:
+#   images: |
+#     {"include": [
+#       {"image": "ghcr.io/org/app-api", "dockerfile": "Dockerfile.server", "build_args": "APP=api"},
+#       {"image": "ghcr.io/org/app-web", "dockerfile": "Dockerfile.web.production", "platforms": "linux/arm64"}
+#     ]}
+# Campos por item: image (obrigatório), dockerfile, context, target,
+# build_args, build_contexts, platforms (padrão linux/amd64).
+on:
+  workflow_call:
+    inputs:
+      images:
+        description: 'Matriz JSON {"include": [{image, dockerfile?, context?, target?, build_args?, build_contexts?, platforms?}]}'
+        required: true
+        type: string
+      registry:
+        description: 'Registry para login (padrão ghcr.io)'
+        required: false
+        type: string
+        default: 'ghcr.io'
+      extra_checkouts:
+        description: 'Checkouts extras antes da build, um por linha: "owner/repo[@ref] caminho"'
+        required: false
+        type: string
+        default: ''
+      changelog:
+        required: false
+        type: string
+        default: 'CHANGELOG.md'
+      create_release:
+        description: 'Criar o GitHub Release além das imagens (true/false)'
+        required: false
+        type: string
+        default: 'true'
+    secrets:
+      registry_username:
+        description: 'Usuário do registry; padrão é o ator do GitHub (GHCR)'
+        required: false
+      registry_password:
+        description: 'Senha/token do registry; padrão é o token do GitHub (GHCR)'
+        required: false
+      checkout_token:
+        description: 'Token para clonar os checkouts extras; padrão é o token do workflow (só alcança repo público)'
+        required: false
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      minor: ${{ steps.version.outputs.minor }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve the version and create the tag when missing
+        id: version
+        run: |
+          set -euo pipefail
+
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            if [[ ! -f VERSION ]]; then
+              echo "::error::VERSION file not found; run the prepare-release workflow first"
+              exit 1
+            fi
+            VERSION=$(tr -d '[:space:]' < VERSION)
+            TAG="v$VERSION"
+          fi
+
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "minor=$(cut -d. -f1,2 <<< "$VERSION")" >> "$GITHUB_OUTPUT"
+
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "tag $TAG já existe; nada a publicar"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "$TAG"
+          git push origin "$TAG"
+          echo "tag $TAG criada em $(git rev-parse --short HEAD)"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: resolve
+    if: needs.resolve.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: true
+      matrix: ${{ fromJSON(inputs.images) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+
+      - name: Clone the extra checkouts
+        if: inputs.extra_checkouts != ''
+        env:
+          EXTRAS: ${{ inputs.extra_checkouts }}
+          TOKEN: ${{ secrets.checkout_token || github.token }}
+        run: |
+          set -euo pipefail
+          git config --global \
+            url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
+          while IFS= read -r line; do
+            line="$(echo "$line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+            [ -z "$line" ] && continue
+            repo="${line%% *}"
+            dest="${line#* }"
+            ref=""
+            if [[ "$repo" == *"@"* ]]; then
+              ref="${repo#*@}"
+              repo="${repo%@*}"
+            fi
+            if [ "$dest" = "$line" ] || [ -z "$dest" ]; then
+              echo "::error::linha inválida em extra_checkouts: $line (use \"owner/repo[@ref] caminho\")"
+              exit 1
+            fi
+            git clone --depth 1 ${ref:+--branch "$ref"} \
+              "https://github.com/${repo}.git" "$dest"
+          done <<< "$EXTRAS"
+
+      - name: Set up QEMU
+        if: contains(matrix.platforms || 'linux/amd64', 'arm64')
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to the registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ secrets.registry_username || github.actor }}
+          password: ${{ secrets.registry_password || github.token }}
+
+      - name: Build and push ${{ matrix.image }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context || '.' }}
+          file: ${{ matrix.dockerfile || 'Dockerfile' }}
+          build-contexts: ${{ matrix.build_contexts || '' }}
+          target: ${{ matrix.target || '' }}
+          platforms: ${{ matrix.platforms || 'linux/amd64' }}
+          push: true
+          build-args: ${{ matrix.build_args || '' }}
+          tags: |
+            ${{ matrix.image }}:${{ needs.resolve.outputs.version }}
+            ${{ matrix.image }}:${{ needs.resolve.outputs.minor }}
+            ${{ matrix.image }}:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.resolve.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+  release:
+    needs: [resolve, image]
+    if: needs.resolve.outputs.publish == 'true' && inputs.create_release == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          IMAGES: ${{ inputs.images }}
+          CHANGELOG: ${{ inputs.changelog }}
+        run: |
+          set -euo pipefail
+          NOTES=$(mktemp)
+          if [ -f "$CHANGELOG" ]; then cp "$CHANGELOG" "$NOTES"; else : > "$NOTES"; fi
+          {
+            printf '\n---\n\n```\n'
+            IMAGES="$IMAGES" VERSION="$VERSION" python3 - <<'PY'
+          import json, os
+          data = json.loads(os.environ["IMAGES"])
+          for item in data.get("include", []):
+              print(f"docker pull {item['image']}:{os.environ['VERSION']}")
+          PY
+            printf '```\n'
+          } >> "$NOTES"
+          gh release create "$TAG" --title "$TAG" --notes-file "$NOTES" --verify-tag

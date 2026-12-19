@@ -200,6 +200,40 @@ O `prepare-release` aceita `bump_command` para subir a versão no manifesto do
 repo (Cargo.toml, composer.json, package.json), já que só o `VERSION` é
 universal.
 
+### Serviço com mais de uma imagem
+
+API, worker, migrator e web no mesmo release, mesma tag e um Release só:
+`container-multi-tag-release.yml`. O chamador declara a matriz JSON; cada item
+vira um job de buildx em paralelo (mesma regra de tag no merge do
+`container-tag-release`, sem ele; o `resolve` é um só).
+
+```yaml
+# .github/workflows/release.yml
+name: Release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: write
+  packages: write
+jobs:
+  release:
+    uses: lucaswilliameufrasio/release-workflows/.github/workflows/container-multi-tag-release.yml@v1
+    with:
+      images: |
+        {"include": [
+          {"image": "ghcr.io/org/app-api", "dockerfile": "Dockerfile.server", "build_args": "APP=api"},
+          {"image": "ghcr.io/org/app-worker", "dockerfile": "Dockerfile.server", "build_args": "APP=worker"},
+          {"image": "ghcr.io/org/app-migrate", "dockerfile": "Dockerfile.server", "target": "migrator"},
+          {"image": "ghcr.io/org/app-web", "dockerfile": "Dockerfile.web.production", "platforms": "linux/arm64"}
+        ]}
+```
+
+Campos por item: `image` (obrigatório), `dockerfile`, `context`, `target`,
+`build_args`, `build_contexts`, `platforms` (padrão `linux/amd64`). O `prepare-release`
+continua o mesmo (`container-prepare-release.yml`).
+
 Pacote novo no GHCR nasce **privado**: abra *Package settings* e mude para
 público uma vez, senão o `docker pull` sem login falha.
 
