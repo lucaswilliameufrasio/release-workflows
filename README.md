@@ -187,6 +187,7 @@ do secret `checkout_token`.
 | `dockerfile`, `context` | caminho do Dockerfile e contexto da build |
 | `target` | estágio do multi-stage (senão vale o último) |
 | `build_contexts` | contextos extras `nome=caminho`, um por linha |
+| `prepare_command` | shell (`bash -euo pipefail`) no repo antes do buildx: compilar binário cruzado, gerar assets |
 | `extra_checkouts` | clona repositórios irmãos antes da build: `owner/repo[@ref] caminho` |
 | `build_args` | um `CHAVE=valor` por linha |
 | `platforms` | `linux/amd64` por padrão; `arm64` liga o QEMU |

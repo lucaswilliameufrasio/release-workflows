@@ -48,6 +48,11 @@ on:
         required: false
         type: string
         default: ''
+      prepare_command:
+        description: 'Comando shell opcional rodado no repo (bash -euo pipefail) antes do buildx; ex.: compilar o binário arm64 cruzado para um build context'
+        required: false
+        type: string
+        default: ''
       changelog:
         required: false
         type: string
@@ -170,6 +175,12 @@ jobs:
             git clone --depth 1 ${ref:+--branch "$ref"} \
               "https://github.com/${repo}.git" "$dest"
           done <<< "$EXTRAS"
+
+      - name: Run the prepare command
+        if: inputs.prepare_command != ''
+        env:
+          PREPARE_COMMAND: ${{ inputs.prepare_command }}
+        run: bash -euo pipefail -c "$PREPARE_COMMAND"
 
       - name: Set up QEMU
         if: contains(inputs.platforms, 'arm64')
