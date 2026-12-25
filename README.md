@@ -108,7 +108,7 @@ jobs:
   release:
     uses: lucaswilliameufrasio/release-workflows/.github/workflows/rust-tag-release.yml@v1
     with:
-      tool: arandu
+      tool: my-tool
 ```
 
 ## Go
@@ -273,5 +273,5 @@ o caminho rápido é compilar o binário cruzado no runner amd64 (`go build`
 
 ## Auditoria
 
-`machine-config/docs/release-audit.md` lista os repos com remoto, quem tem os
+Uma auditoria mantida em repositório privado lista os repos com remoto, quem tem os
 dois workflows, quem tem só um e quem não tem nenhum.
